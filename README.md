@@ -248,4 +248,4 @@ Full interactive docs at: [http://localhost:8000/docs](http://localhost:8000/doc
 
 ## 📝 License
 
-MIT — use it, learn from it, build on it.
+Apache Licence 2.0 — Make sure to keep a copy of it
