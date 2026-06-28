@@ -1,0 +1,110 @@
+# =====================================================================
+# RAGdoll — Docker Compose
+# =====================================================================
+# One command to rule them all:
+#
+#   docker compose up --build
+#
+# This starts three services:
+#
+#   1. ollama    — local LLM server (pulls the Qwen 4B model)
+#   2. backend   — FastAPI RAG API on port 8000
+#   3. frontend  — Chainlit chat UI on port 8501
+#
+# Data persistence:
+#   • ./data   → uploaded documents   (survives container restarts)
+#   • ./index  → FAISS index + metadata
+#   • ollama_data → downloaded LLM weights
+#
+# To stop:   docker compose down
+# To reset:  docker compose down -v   (deletes volumes too)
+# =====================================================================
+
+services:
+  # ── Ollama — Local LLM Server ─────────────────────────────────────
+  # Ollama serves open-weight LLMs via a REST API.
+  # On first run it downloads the Qwen 4B model (~2.5 GB).
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ragdoll-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    restart: unless-stopped
+
+  # ── Model Puller — Downloads the Qwen model on first run ──────────
+  # This is a one-shot service that waits for Ollama to be healthy,
+  # then pulls the model.  It exits after the pull completes.
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: ragdoll-ollama-pull
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: ["sh", "-c", "ollama pull fredrezones55/Qwen3.5-Uncensored-HauhauCS-Aggressive:4b"]
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    restart: "no"
+
+  # ── Backend — FastAPI RAG API ─────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ragdoll-backend
+    command: >
+      uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8000
+      --reload
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/ragdoll/data
+      - ./index:/ragdoll/index
+    environment:
+      - RAGDOLL_OLLAMA_BASE_URL=http://ollama:11434
+      - RAGDOLL_API_URL=http://backend:8000
+      - RAGDOLL_DATA_DIR=/ragdoll/data
+      - RAGDOLL_INDEX_DIR=/ragdoll/index
+      - RAGDOLL_LOG_LEVEL=INFO
+    depends_on:
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+    restart: unless-stopped
+
+  # ── Frontend — Chainlit Chat UI ───────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ragdoll-frontend
+    command: >
+      chainlit run ui/app.py
+      --host 0.0.0.0
+      --port 8501
+    ports:
+      - "8501:8501"
+    environment:
+      - RAGDOLL_API_URL=http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+    name: ragdoll-ollama-data
